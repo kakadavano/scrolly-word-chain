@@ -257,7 +257,7 @@ const GameSandbox: FC = () => {
     try {
       const a = new Audio('/music.mp3');
       a.loop = true;
-      a.volume = 0.4;
+      a.volume = 0.35;
       // start muted so browsers permit autoplay; we'll unmute later
       a.muted = true;
       audioRef.current = a;
