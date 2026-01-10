@@ -173,8 +173,8 @@ const GameSandbox: FC = () => {
       osc.connect(masterGain);
       osc.start(now);
       osc.stop(now + 0.1);
-      masterGain.gain.setValueAtTime(0.25, now);
-      masterGain.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+      masterGain.gain.setValueAtTime(0.45, now);
+      masterGain.gain.exponentialRampToValueAtTime(0.05, now + 0.1);
     } else if (key === 'delete') {
       // descending pitch (undo sound)
       const osc = ctx.createOscillator();
@@ -183,7 +183,7 @@ const GameSandbox: FC = () => {
       osc.connect(masterGain);
       osc.start(now);
       osc.stop(now + 0.15);
-      masterGain.gain.setValueAtTime(0.25, now);
+      masterGain.gain.setValueAtTime(0.4, now);
       masterGain.gain.exponentialRampToValueAtTime(0.05, now + 0.15);
     } else if (key === 'pass') {
       // medium neutral tone
@@ -192,7 +192,7 @@ const GameSandbox: FC = () => {
       osc.connect(masterGain);
       osc.start(now);
       osc.stop(now + 0.2);
-      masterGain.gain.setValueAtTime(0.2, now);
+      masterGain.gain.setValueAtTime(0.42, now);
       masterGain.gain.exponentialRampToValueAtTime(0.05, now + 0.2);
     } else if (key === 'accept') {
       // ascending ding (success)
@@ -202,7 +202,7 @@ const GameSandbox: FC = () => {
       osc.connect(masterGain);
       osc.start(now);
       osc.stop(now + 0.25);
-      masterGain.gain.setValueAtTime(0.35, now);
+      masterGain.gain.setValueAtTime(0.5, now);
       masterGain.gain.exponentialRampToValueAtTime(0.05, now + 0.25);
     } else if (key === 'reject') {
       // buzzer error sound
@@ -213,7 +213,7 @@ const GameSandbox: FC = () => {
       osc.connect(masterGain);
       osc.start(now);
       osc.stop(now + 0.3);
-      masterGain.gain.setValueAtTime(0.2, now);
+      masterGain.gain.setValueAtTime(0.45, now);
       masterGain.gain.exponentialRampToValueAtTime(0.05, now + 0.3);
     } else if (key === 'win') {
       // celebratory fanfare: three ascending notes
@@ -225,7 +225,7 @@ const GameSandbox: FC = () => {
         osc.start(now + idx * 0.15);
         osc.stop(now + idx * 0.15 + 0.2);
       });
-      masterGain.gain.setValueAtTime(0.4, now);
+      masterGain.gain.setValueAtTime(0.55, now);
       masterGain.gain.exponentialRampToValueAtTime(0.05, now + 0.65);
     } else if (key === 'lose') {
       // sad descending tones
@@ -237,7 +237,7 @@ const GameSandbox: FC = () => {
         osc.start(now + idx * 0.12);
         osc.stop(now + idx * 0.12 + 0.18);
       });
-      masterGain.gain.setValueAtTime(0.3, now);
+      masterGain.gain.setValueAtTime(0.5, now);
       masterGain.gain.exponentialRampToValueAtTime(0.05, now + 0.54);
     }
   };
@@ -257,7 +257,7 @@ const GameSandbox: FC = () => {
     try {
       const a = new Audio('/music.mp3');
       a.loop = true;
-      a.volume = 0.5;
+      a.volume = 0.4;
       // start muted so browsers permit autoplay; we'll unmute later
       a.muted = true;
       audioRef.current = a;
@@ -293,6 +293,26 @@ const GameSandbox: FC = () => {
       audioRef.current.muted = true;
     }
   }, [introPlaying, audioOn]);
+
+  // Pause/resume music when tab visibility changes
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (!audioRef.current) return;
+      if (document.hidden) {
+        // Tab is hidden, pause music
+        audioRef.current.pause();
+      } else {
+        // Tab is visible, resume music if audioOn
+        if (audioOn && !introPlaying) {
+          audioRef.current.play().catch(() => {});
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [audioOn, introPlaying]);
 
   // ribbon opacity should increase as the player fills more words
   const ribbonOpacity = Math.min(1, 0.15 + (usedWords.length / Math.max(1, WIN_ROUNDS)) * 0.85);
