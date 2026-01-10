@@ -24,7 +24,7 @@ export const HomeView: FC = () => {
 
       {/* MAIN – central game area (phone frame) */}
       <main className="flex flex-1 items-center justify-center px-4 py-3">
-        <div className="relative aspect-[9/16] w-full max-w-sm overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900 shadow-[0_0_40px_rgba(56,189,248,0.35)]">
+        <div className="relative aspect-[9/16] w-[min(420px,92vw)] overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-b from-slate-900 via-slate-950 to-slate-900 shadow-[0_0_40px_rgba(56,189,248,0.35)]">
           {/* Fake “feed card” top bar inside the phone */}
           <div className="flex items-center justify-between px-3 py-2 text-[10px] text-slate-400">
             <span className="rounded-full bg-white/5 px-2 py-1 text-[9px] uppercase tracking-wide">
@@ -104,6 +104,8 @@ const GameSandbox: FC = () => {
   const [audioOn, setAudioOn] = useState(true);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  type SfxKey = 'press' | 'delete' | 'pass' | 'accept' | 'reject' | 'win' | 'lose';
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const [starter, setStarter] = useState<string | null>(null); // previous word
   const [tiles, setTiles] = useState<Tile[]>([]);
   const [guess, setGuess] = useState<{ letters: string[]; tileIds: number[] }>({ letters: [], tileIds: [] });
@@ -120,6 +122,125 @@ const GameSandbox: FC = () => {
       const id = setInterval(() => setTick(t => t + 1), 60);
       return () => clearInterval(id);
     }, [gameStarted, introPlaying]);
+
+  // initialize Web Audio API context once
+  useEffect(() => {
+    try {
+      const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      audioCtxRef.current = ctx;
+    } catch (e) {
+      // fallback if Web Audio not available
+    }
+  }, []);
+
+  const setAllMuted = (muted: boolean) => {
+    if (audioRef.current) audioRef.current.muted = muted;
+  };
+
+  const playSfx = (key: SfxKey) => {
+    const ctx = audioCtxRef.current;
+    if (!ctx || audioOn === false) return;
+    const now = ctx.currentTime;
+    const masterGain = ctx.createGain();
+    masterGain.connect(ctx.destination);
+    masterGain.gain.setValueAtTime(0.3, now);
+
+    // Vibration patterns for each sound
+    if (navigator.vibrate) {
+      if (key === 'press') {
+        navigator.vibrate(20); // quick tap
+      } else if (key === 'delete') {
+        navigator.vibrate(30); // short pulse
+      } else if (key === 'pass') {
+        navigator.vibrate(40); // medium pulse
+      } else if (key === 'accept') {
+        navigator.vibrate([30, 20, 30]); // double tap celebration
+      } else if (key === 'reject') {
+        navigator.vibrate([50, 30, 50]); // error buzz pattern
+      } else if (key === 'win') {
+        navigator.vibrate([50, 30, 50, 30, 80]); // celebratory pattern
+      } else if (key === 'lose') {
+        navigator.vibrate([60, 40, 80]); // descending sad pattern
+      }
+    }
+
+    if (key === 'press') {
+      // bubble pop: quick pitch rise with sine wave
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(400, now);
+      osc.frequency.exponentialRampToValueAtTime(800, now + 0.05);
+      osc.connect(masterGain);
+      osc.start(now);
+      osc.stop(now + 0.1);
+      masterGain.gain.setValueAtTime(0.25, now);
+      masterGain.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+    } else if (key === 'delete') {
+      // descending pitch (undo sound)
+      const osc = ctx.createOscillator();
+      osc.frequency.setValueAtTime(600, now);
+      osc.frequency.exponentialRampToValueAtTime(200, now + 0.15);
+      osc.connect(masterGain);
+      osc.start(now);
+      osc.stop(now + 0.15);
+      masterGain.gain.setValueAtTime(0.25, now);
+      masterGain.gain.exponentialRampToValueAtTime(0.05, now + 0.15);
+    } else if (key === 'pass') {
+      // medium neutral tone
+      const osc = ctx.createOscillator();
+      osc.frequency.setValueAtTime(450, now);
+      osc.connect(masterGain);
+      osc.start(now);
+      osc.stop(now + 0.2);
+      masterGain.gain.setValueAtTime(0.2, now);
+      masterGain.gain.exponentialRampToValueAtTime(0.05, now + 0.2);
+    } else if (key === 'accept') {
+      // ascending ding (success)
+      const osc = ctx.createOscillator();
+      osc.frequency.setValueAtTime(600, now);
+      osc.frequency.exponentialRampToValueAtTime(1000, now + 0.25);
+      osc.connect(masterGain);
+      osc.start(now);
+      osc.stop(now + 0.25);
+      masterGain.gain.setValueAtTime(0.35, now);
+      masterGain.gain.exponentialRampToValueAtTime(0.05, now + 0.25);
+    } else if (key === 'reject') {
+      // buzzer error sound
+      const osc = ctx.createOscillator();
+      osc.frequency.setValueAtTime(300, now);
+      osc.frequency.setValueAtTime(250, now + 0.05);
+      osc.frequency.setValueAtTime(300, now + 0.1);
+      osc.connect(masterGain);
+      osc.start(now);
+      osc.stop(now + 0.3);
+      masterGain.gain.setValueAtTime(0.2, now);
+      masterGain.gain.exponentialRampToValueAtTime(0.05, now + 0.3);
+    } else if (key === 'win') {
+      // celebratory fanfare: three ascending notes
+      const notes = [523, 659, 784]; // C5, E5, G5
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        osc.frequency.setValueAtTime(freq, now + idx * 0.15);
+        osc.connect(masterGain);
+        osc.start(now + idx * 0.15);
+        osc.stop(now + idx * 0.15 + 0.2);
+      });
+      masterGain.gain.setValueAtTime(0.4, now);
+      masterGain.gain.exponentialRampToValueAtTime(0.05, now + 0.65);
+    } else if (key === 'lose') {
+      // sad descending tones
+      const notes = [500, 400, 300];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        osc.frequency.setValueAtTime(freq, now + idx * 0.12);
+        osc.connect(masterGain);
+        osc.start(now + idx * 0.12);
+        osc.stop(now + idx * 0.12 + 0.18);
+      });
+      masterGain.gain.setValueAtTime(0.3, now);
+      masterGain.gain.exponentialRampToValueAtTime(0.05, now + 0.54);
+    }
+  };
 
   // play a fixed intro/loading animation on mount; keep it visible for 5s
   useEffect(() => {
@@ -179,12 +300,12 @@ const GameSandbox: FC = () => {
   const toggleAudio = () => {
     setAudioOn(on => {
       const next = !on;
-      if (audioRef.current) {
-        audioRef.current.muted = !next;
-        if (next) audioRef.current.play().catch(() => {});
-        // user toggled, so consider audio unblocked (it's a user gesture)
-        setAudioBlocked(false);
+      setAllMuted(!next);
+      if (audioRef.current && next) {
+        audioRef.current.play().catch(() => {});
       }
+      // user toggled, so consider audio unblocked (it's a user gesture)
+      setAudioBlocked(false);
       return next;
     });
   };
@@ -198,7 +319,7 @@ const GameSandbox: FC = () => {
       audioRef.current = a;
     }
     try {
-      audioRef.current.muted = false;
+      setAllMuted(false);
       audioRef.current.play().then(() => {
         setAudioOn(true);
         setAudioBlocked(false);
@@ -341,6 +462,7 @@ const GameSandbox: FC = () => {
     // limit to 4-letter words (first letter is prefilled)
     if (guess.letters.length >= 4) return;
     // append
+    playSfx('press');
     setTiles(prev => prev.map(t => (t.id === tile.id ? { ...t, used: true } : t)));
     setGuess(prev => ({ letters: [...prev.letters, tile.ch], tileIds: [...prev.tileIds, tile.id] }));
   };
@@ -348,6 +470,7 @@ const GameSandbox: FC = () => {
   // backspace last picked letter
   const backspace = () => {
     if (guess.letters.length === 0 || gameOver) return;
+    playSfx('delete');
     const lastId = guess.tileIds[guess.tileIds.length - 1];
     setTiles(prev => prev.map(t => (t.id === lastId ? { ...t, used: false } : t)));
     setGuess(prev => ({ letters: prev.letters.slice(0, -1), tileIds: prev.tileIds.slice(0, -1) }));
@@ -387,6 +510,7 @@ const GameSandbox: FC = () => {
       return;
     }
     // valid!
+    playSfx('accept');
     const gained = Math.max(1, word.length) * 10;
     // apply score and add to journey
     setScore(s => s + gained);
@@ -404,6 +528,7 @@ const GameSandbox: FC = () => {
       setRounds(WIN_ROUNDS);
       // Trigger final celebration animation before showing overlay
       setFinalCelebration(true);
+      playSfx('win');
       // Delay the overlay so the animation can play
       setTimeout(() => {
         setGameOver('Chain Complete');
@@ -423,6 +548,7 @@ const GameSandbox: FC = () => {
   // penalize for invalid attempt
   const penalize = () => {
     // apply a small score penalty for invalid attempts
+    playSfx('reject');
     setScore(s => Math.max(0, s - 5));
     // visual feedback: blink / shake the guess boxes
     setInvalidBlink(true);
@@ -511,7 +637,7 @@ const GameSandbox: FC = () => {
   // touch handlers: allow tap the pool even on mobile (tile buttons cover this)
   // UI focus: render phone-friendly layout
   return (
-    <div className="flex h-full w-full flex-col items-center justify-start gap-2 px-3 pt-2">
+    <div className="flex h-full w-full flex-col items-center justify-start gap-2 px-3 pt-2 overflow-y-auto pb-3">
       {(dictLoading || introPlaying) && (
         <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-lg">
           <div className="flex flex-col items-center gap-1 px-2">
@@ -575,14 +701,14 @@ const GameSandbox: FC = () => {
       {/* Silent global gesture listener is active when autoplay is blocked; no visible prompt */}
 
       {/* Journey map of used words and controls (now above the tiles so journey grows upward) */}
-      <div className="w-full mt-2 flex flex-col gap-2">
+      <div className="w-full mt-2 flex flex-col gap-2 flex-1 min-h-0">
         <div className="flex items-center justify-between">
           <div className="text-xs text-slate-300">Journey</div>
           <div className="text-xs text-slate-300">{rounds}/{WIN_ROUNDS}</div>
         </div>
 
         <div
-          className="relative h-64 overflow-hidden rounded-md p-3"
+          className="relative flex-1 min-h-0 overflow-hidden rounded-md p-3"
           style={{ backgroundImage: `url('/journey.jpg')`, backgroundSize: 'cover', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' }}
         >
           {/* subtle dark overlay for legibility (no blur) */}
@@ -642,13 +768,13 @@ const GameSandbox: FC = () => {
 
           {/* subtle styles for the candy map */}
           {finalCelebration && (
-            <div className="absolute inset-0 pointer-events-none">
-              {Array.from({ length: 20 }).map((_, i) => {
-                const left = 6 + (i * 4.6);
-                const delay = `${(i % 6) * 80}ms`;
+            <div className="absolute inset-0 pointer-events-none overflow-hidden">
+              {Array.from({ length: 30 }).map((_, i) => {
+                const left = (i * 3.3) % 100;
+                const delay = `${(i % 8) * 60}ms`;
                 const colors = ['#ffd1e8', '#b49bff', '#aee9ff', '#ffddb0', '#ffdff4'];
                 const color = colors[i % colors.length];
-                return <div key={i} className="confettiPiece" style={{ left: `${left}%`, top: '8%', background: color, animationDelay: delay }} />;
+                return <div key={i} className="confettiPiece" style={{ left: `${left}%`, top: '-10%', background: color, animationDelay: delay }} />;
               })}
             </div>
           )}
@@ -679,8 +805,8 @@ const GameSandbox: FC = () => {
             .islandFilled.celebrate { animation: islandPop .5s cubic-bezier(.12,.9,.18,1) both; transform-origin: center; box-shadow: 0 18px 48px rgba(99,102,241,0.18); }
             .islandFilled.celebrate .islandBase { filter: drop-shadow(0 8px 28px rgba(174,233,255,0.18)); }
 
-            .confettiPiece { position: absolute; width: 8px; height: 12px; border-radius: 2px; opacity: 0.95; transform: translateY(0) rotate(0deg); animation: confettiFall 1400ms cubic-bezier(.2,.8,.2,1) both; }
-            @keyframes confettiFall { 0% { transform: translateY(0) rotate(0deg); opacity: 1; } 100% { transform: translateY(260%) rotate(540deg); opacity: 0; } }
+            .confettiPiece { position: absolute; width: 8px; height: 12px; border-radius: 2px; opacity: 0.95; transform: translateY(0) rotate(0deg); animation: confettiFall 1800ms cubic-bezier(.2,.8,.2,1) both; }
+            @keyframes confettiFall { 0% { transform: translateY(0) rotate(0deg); opacity: 1; } 100% { transform: translateY(120vh) rotate(720deg); opacity: 0; } }
 
             @media (prefers-reduced-motion: reduce) { .ribbonStroke, .island, .speck { animation: none !important; } }
           `}</style>
@@ -690,7 +816,7 @@ const GameSandbox: FC = () => {
       </div>
 
       {/* Tiles pool (selection area moved below journey) */}
-      <div className="w-full mt-2 rounded-xl bg-gradient-to-b from-slate-900 to-slate-800 p-3 border border-white/6">
+      <div className="w-full mt-2 rounded-xl bg-gradient-to-b from-slate-900 to-slate-800 p-3 border border-white/6 flex-shrink-0">
         <div className="grid grid-cols-6 gap-2">
           {tiles.map(tile => (
             <button
@@ -732,6 +858,7 @@ const GameSandbox: FC = () => {
               onClick={() => {
                 // pass: skip this round but penalize slightly
                 if (gameOver || !gameStarted || dictLoading) return;
+                playSfx('pass');
                 // compute new score synchronously from current `score`
                 const newScore = Math.max(0, score - 5);
 
@@ -741,6 +868,7 @@ const GameSandbox: FC = () => {
                   setScore(newScore);
                   setMessage('Score dropped to zero — game over');
                   // small timeout so message briefly appears before overlay
+                  playSfx('lose');
                   setTimeout(() => setGameOver('Chain Broken'), 220);
                   return;
                 }
