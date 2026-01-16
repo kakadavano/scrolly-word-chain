@@ -100,10 +100,16 @@ const GameSandbox: FC = () => {
   const WIN_ROUNDS = 8; // after this many successful words player wins (display counts from 1..8)
 
   const [score, setScore] = useState(0);
+  const [bestScore, setBestScore] = useState(0);
   const [rounds, setRounds] = useState(1);
+  const [streak, setStreak] = useState(0);
+  const [streakPulse, setStreakPulse] = useState(false);
+  const [milestoneEffect, setMilestoneEffect] = useState<number | null>(null);
   const [audioOn, setAudioOn] = useState(true);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const [savedGame, setSavedGame] = useState<any>(null);
+  const [showContinueOption, setShowContinueOption] = useState(false);
   type SfxKey = 'press' | 'delete' | 'pass' | 'accept' | 'reject' | 'win' | 'lose';
   const audioCtxRef = useRef<AudioContext | null>(null);
   const [starter, setStarter] = useState<string | null>(null); // previous word
@@ -116,6 +122,13 @@ const GameSandbox: FC = () => {
   const [nextId, setNextId] = useState(1);
   const [introPlaying, setIntroPlaying] = useState(true); // show intro/loading tiles for a fixed duration
   const [pendingStart, setPendingStart] = useState(false); // request to start while intro plays
+  const isValidWord = useMemo(() => {
+    const word = guess.letters.join('').toLowerCase().trim();
+    return word.length === 4 && 
+           DICT_SET.has(word) && 
+           !usedWords.includes(word) &&
+           (!starter || word[0] === starter[starter.length - 1]);
+  }, [guess.letters, DICT_SET, usedWords, starter]);
     const [tick, setTick] = useState(0);
     useEffect(() => {
       if (!gameStarted && !introPlaying) return;
@@ -241,6 +254,21 @@ const GameSandbox: FC = () => {
       masterGain.gain.exponentialRampToValueAtTime(0.05, now + 0.54);
     }
   };
+
+  // Load high score and saved game state from localStorage
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('wordChainBestScore');
+      if (saved) setBestScore(parseInt(saved, 10));
+      const gameState = localStorage.getItem('wordChainSavedGame');
+      if (gameState) {
+        setSavedGame(JSON.parse(gameState));
+        setShowContinueOption(true);
+      }
+    } catch (e) {
+      // localStorage not available
+    }
+  }, []);
 
   // play a fixed intro/loading animation on mount; keep it visible for 5s
   useEffect(() => {
@@ -460,7 +488,9 @@ const GameSandbox: FC = () => {
     const s = pickStarter();
     setStarter(s);
     setScore(0);
+    setStreak(0);
     setRounds(1);
+    setShowContinueOption(false);
     // prefill the first letter (must be the last letter of starter)
     // start with an empty guess (user will pick all letters)
     setGuess({ letters: [], tileIds: [] });
@@ -473,6 +503,30 @@ const GameSandbox: FC = () => {
     // pool should allow a word starting with last letter of starter
     const last = s[s.length - 1];
     createPool(last);
+    // Clear saved game when starting fresh
+    try {
+      localStorage.removeItem('wordChainSavedGame');
+    } catch (e) {}
+  };
+
+  // Resume game from saved state
+  const resumeGame = () => {
+    if (!savedGame) return;
+    setFinalCelebration(false);
+    setScore(savedGame.score);
+    setStreak(savedGame.streak);
+    setRounds(savedGame.rounds);
+    setStarter(savedGame.starter);
+    setUsedWords(savedGame.usedWords);
+    setGuess({ letters: [], tileIds: [] });
+    setMessage('Game resumed!');
+    setGameStarted(true);
+    setGameOver(null);
+    setShowContinueOption(false);
+    // Create a new pool for the next word
+    const last = savedGame.starter[savedGame.starter.length - 1];
+    createPool(last);
+    clearMsgSoon();
   };
 
   // handle tile tap
@@ -531,24 +585,96 @@ const GameSandbox: FC = () => {
     }
     // valid!
     playSfx('accept');
-    const gained = Math.max(1, word.length) * 10;
+    
+    // Update streak
+    const newStreak = streak + 1;
+    setStreak(newStreak);
+    setStreakPulse(true);
+    setTimeout(() => setStreakPulse(false), 400);
+    
+    // Calculate multiplier based on streak
+    let multiplier = 1;
+    if (newStreak >= 5) multiplier = 3;
+    else if (newStreak >= 3) multiplier = 2;
+    
+    // Check for milestone effects
+    if (newStreak === 5) {
+      setMilestoneEffect(newStreak);
+      // Play special milestone sound
+      setTimeout(() => {
+        const ctx = audioCtxRef.current;
+        if (ctx && audioOn) {
+          const now = ctx.currentTime;
+          const gain = ctx.createGain();
+          gain.connect(ctx.destination);
+          // Triumphant ascending chord
+          [400, 500, 600, 750].forEach((freq, idx) => {
+            const osc = ctx.createOscillator();
+            osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+            osc.connect(gain);
+            osc.start(now + idx * 0.08);
+            osc.stop(now + idx * 0.08 + 0.3);
+          });
+          gain.gain.setValueAtTime(0.6, now);
+          gain.gain.exponentialRampToValueAtTime(0.05, now + 0.5);
+        }
+      }, 200);
+      setTimeout(() => setMilestoneEffect(null), 2000);
+      if (navigator.vibrate) {
+        navigator.vibrate([40, 30, 40, 30, 80, 30, 120]); // special milestone pattern
+      }
+    }
+    
+    const basePoints = Math.max(1, word.length) * 10;
+    const gained = basePoints * multiplier;
+    
     // apply score and add to journey
-    setScore(s => s + gained);
+    const newScore = score + gained;
+    setScore(newScore);
     setUsedWords(prev => [...prev, word]);
-    setMessage(`+${gained} pts`);
+    setMessage(multiplier > 1 ? `+${gained} pts (${multiplier}x!)` : `+${gained} pts`);
     clearMsgSoon();
     // set new starter (for next turn chain rule)
     setStarter(word);
+    
+    // Save game state to localStorage after each valid word
+    try {
+      const gameState = {
+        score: newScore,
+        rounds: rounds + 1,
+        streak: newStreak,
+        starter: word,
+        usedWords: [...usedWords, word],
+        timestamp: Date.now()
+      };
+      localStorage.setItem('wordChainSavedGame', JSON.stringify(gameState));
+    } catch (e) {
+      // localStorage not available
+    }
 
     // determine next round number (rounds holds the current round index)
     const nextRound = rounds + 1;
     // Win condition: if this submission reaches or exceeds the final round, or score threshold
-    if (nextRound >= WIN_ROUNDS || score + gained >= 1000) {
+    if (nextRound >= WIN_ROUNDS || newScore >= 1000) {
       // set rounds to final value so UI shows e.g. 8/8
       setRounds(WIN_ROUNDS);
       // Trigger final celebration animation before showing overlay
       setFinalCelebration(true);
       playSfx('win');
+      
+      // Update best score and clear saved game
+      if (newScore > bestScore) {
+        setBestScore(newScore);
+        try {
+          localStorage.setItem('wordChainBestScore', String(newScore));
+        } catch (e) {
+          // localStorage not available
+        }
+      }
+      try {
+        localStorage.removeItem('wordChainSavedGame');
+      } catch (e) {}
+      
       // Delay the overlay so the animation can play
       setTimeout(() => {
         setGameOver('Chain Complete');
@@ -570,6 +696,7 @@ const GameSandbox: FC = () => {
     // apply a small score penalty for invalid attempts
     playSfx('reject');
     setScore(s => Math.max(0, s - 5));
+    setStreak(0); // Reset streak on penalty
     // visual feedback: blink / shake the guess boxes
     setInvalidBlink(true);
     setTimeout(() => setInvalidBlink(false), 620);
@@ -708,15 +835,51 @@ const GameSandbox: FC = () => {
             </button>
           </div>
 
-          <div className="flex items-center justify-center">
+          <div className="flex flex-col items-center justify-center gap-0.5">
             <div className="text-sm font-bold bg-gradient-to-tr from-pink-500 via-purple-500 to-cyan-400 bg-clip-text text-transparent">Word Chain</div>
+            {streak > 0 && (
+              <div className={`text-xs font-bold transition-all ${streakPulse ? 'scale-125' : 'scale-100'} ${streak >= 5 ? 'text-purple-300' : streak >= 3 ? 'text-cyan-300' : 'text-white/70'}`}>
+                {streak} streak {streak >= 3 && `(${streak >= 5 ? '3' : '2'}x)`}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-end">
-            <div className={`text-xl font-extrabold transition-transform text-white ${scorePulse ? 'scale-105' : ''}`}>{score}</div>
+            <div className="flex flex-col items-end gap-0.5">
+              <div className={`text-xl font-extrabold transition-transform text-white ${scorePulse ? 'scale-105' : ''}`}>{score}</div>
+              {bestScore > 0 && (
+                <span className="text-xs text-slate-400">Best: <span className="text-amber-300 font-semibold">{bestScore}</span></span>
+              )}
+            </div>
           </div>
         </div>
       </div>
+
+      {/* Milestone celebration overlay */}
+      {milestoneEffect && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center pointer-events-none">
+          <div className="milestone-burst">
+            <div className="text-5xl font-black bg-gradient-to-r from-yellow-300 via-orange-400 to-pink-500 bg-clip-text text-transparent drop-shadow-xl">
+              🔥 ON FIRE!
+            </div>
+            <div className="text-2xl font-bold text-white/90 mt-2">{milestoneEffect} Streak!</div>
+          </div>
+          <style jsx>{`
+            .milestone-burst {
+              animation: milestonePop 2s cubic-bezier(.2,.9,.2,1) forwards;
+              text-align: center;
+            }
+            @keyframes milestonePop {
+              0% { transform: scale(0) rotate(-10deg); opacity: 0; }
+              20% { transform: scale(1.3) rotate(5deg); opacity: 1; }
+              40% { transform: scale(1.1) rotate(-3deg); }
+              60% { transform: scale(1.2) rotate(2deg); }
+              80% { transform: scale(1) rotate(0deg); opacity: 1; }
+              100% { transform: scale(0.9); opacity: 0; }
+            }
+          `}</style>
+        </div>
+      )}
 
       {/* Silent global gesture listener is active when autoplay is blocked; no visible prompt */}
 
@@ -838,20 +1001,59 @@ const GameSandbox: FC = () => {
       {/* Tiles pool (selection area moved below journey) */}
       <div className="w-full mt-2 rounded-xl bg-gradient-to-b from-slate-900 to-slate-800 p-3 border border-white/6 flex-shrink-0">
         <div className="grid grid-cols-6 gap-2">
-          {tiles.map(tile => (
-            <button
-              key={tile.id}
-              onClick={() => pickTile(tile)}
-              disabled={tile.used || !!gameOver || !gameStarted || dictLoading}
-              className={`h-10 rounded-lg flex items-center justify-center text-lg font-extrabold transition-all ${tile.used ? 'opacity-40 cursor-not-allowed' : 'hover:scale-105'}`}
-              style={{ transform: `translateY(${Math.sin((tick + tile.id) * 0.32) * 4}px)`, transition: 'transform 160ms linear' }}
-            >
-              <div className={tile.used ? 'px-3 py-1 rounded-md bg-white/6 text-white/60' : 'px-3 py-1 rounded-md bg-gradient-to-tr from-pink-500/40 via-purple-500/30 to-cyan-400/25 text-white drop-shadow-md'}>
-                {tile.ch}
-              </div>
-            </button>
-          ))}
+          {tiles.map(tile => {
+            const isSelectedInGuess = guess.tileIds.includes(tile.id);
+            
+            return (
+              <button
+                key={tile.id}
+                onClick={() => pickTile(tile)}
+                disabled={tile.used || !!gameOver || !gameStarted || dictLoading}
+                className={`h-10 rounded-lg flex items-center justify-center text-lg font-extrabold transition-all ${
+                  tile.used 
+                    ? 'opacity-40 cursor-not-allowed' 
+                    : 'hover:scale-105'
+                } ${isSelectedInGuess ? 'tile-selected' : ''} ${isValidWord && guess.letters.length === 4 ? 'tile-valid-glow' : ''}`}
+                style={{ 
+                  transform: isSelectedInGuess 
+                    ? 'translateY(-5px)' 
+                    : `translateY(${Math.sin((tick + tile.id) * 0.32) * 4}px)`,
+                  transition: isSelectedInGuess ? 'transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1)' : 'transform 160ms linear'
+                }}
+              >
+                <div className={tile.used 
+                  ? 'px-3 py-1 rounded-md bg-white/6 text-white/60' 
+                  : 'px-3 py-1 rounded-md bg-gradient-to-tr from-pink-500/40 via-purple-500/30 to-cyan-400/25 text-white drop-shadow-md'
+                }>
+                  {tile.ch}
+                </div>
+              </button>
+            );
+          })}
         </div>
+
+        {/* Magnetic snap effect styles */}
+        <style jsx>{`
+          .tile-selected {
+            box-shadow: 0 8px 20px rgba(100, 200, 255, 0.4);
+            filter: brightness(1.2);
+          }
+          
+          .tile-valid-glow {
+            animation: validWordGlow 800ms ease-in-out infinite;
+          }
+          
+          @keyframes validWordGlow {
+            0%, 100% { 
+              box-shadow: 0 0 8px rgba(34, 197, 94, 0.3);
+              filter: brightness(1);
+            }
+            50% { 
+              box-shadow: 0 0 16px rgba(34, 197, 94, 0.6), inset 0 0 8px rgba(34, 197, 94, 0.2);
+              filter: brightness(1.1);
+            }
+          }
+        `}</style>
 
         {/* guess row */}
         <div className="mt-3 flex items-center justify-between">
@@ -879,6 +1081,7 @@ const GameSandbox: FC = () => {
                 // pass: skip this round but penalize slightly
                 if (gameOver || !gameStarted || dictLoading) return;
                 playSfx('pass');
+                setStreak(0); // Reset streak on pass
                 // compute new score synchronously from current `score`
                 const newScore = Math.max(0, score - 5);
 
@@ -941,56 +1144,96 @@ const GameSandbox: FC = () => {
 
       {/* Game Over / Win overlay */}
       {gameOver && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/70">
-          <div className="rounded-lg bg-gradient-to-b from-slate-900 to-slate-800 p-4 text-center border border-white/10">
-            <div className="text-3xl mb-2">
-              {gameOver?.includes('Chain Complete') ? (
-                <span className="chainIcon chainComplete">⛓️</span>
-              ) : gameOver?.includes('Chain Broken') ? (
-                <span className="chainIcon chainBroken">⛓️‍💥</span>
-              ) : (
-                <span className="chainIcon">⛓️</span>
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/80 backdrop-blur-sm">
+          {gameOver?.includes('Chain Complete') ? (
+            <div className="win-celebration">
+              <div className="text-5xl font-black bg-gradient-to-r from-yellow-300 via-orange-400 to-pink-500 bg-clip-text text-transparent drop-shadow-2xl mb-3">
+                🎉 CHAIN COMPLETE!
+              </div>
+              <div className="text-lg text-slate-200 mb-2">Score: <span className="font-black text-amber-300 text-xl">{score}</span></div>
+              {bestScore > 0 && score < bestScore && (
+                <div className="text-sm text-slate-400 mb-4">Best: <span className="text-amber-400 font-semibold">{bestScore}</span></div>
               )}
-            </div>
-            <div className="text-lg font-bold text-white">{gameOver}</div>
-            <div className="mt-2 text-sm text-slate-300">Score: <span className="font-semibold text-amber-300">{score}</span></div>
-            <style jsx>{`
-              .chainIcon { display:inline-block; }
-              .chainComplete { animation: chainPulse 900ms ease-in-out infinite; }
-              @keyframes chainPulse {
-                0% { transform: scale(1) rotate(0deg); filter: drop-shadow(0 6px 12px rgba(0,0,0,0.45)); }
-                50% { transform: scale(1.12) rotate(-6deg); filter: drop-shadow(0 10px 20px rgba(99,102,241,0.24)); }
-                100% { transform: scale(1) rotate(0deg); filter: drop-shadow(0 6px 12px rgba(0,0,0,0.45)); }
-              }
-              .chainBroken { animation: chainExplode 900ms cubic-bezier(.2,.9,.2,1) both; }
-              @keyframes chainExplode {
-                0% { transform: scale(1) rotate(0deg); opacity: 1; text-shadow: none; }
-                30% { transform: scale(1.28) rotate(18deg); text-shadow: 0 6px 18px rgba(239,68,68,0.18); }
-                60% { transform: scale(0.96) rotate(-8deg); text-shadow: 0 8px 22px rgba(239,68,68,0.22); }
-                100% { transform: scale(1) rotate(0deg); opacity: 1; text-shadow: 0 8px 26px rgba(239,68,68,0.28); }
-              }
-            `}</style>
-            <div className="mt-4 flex justify-center">
+              {score >= bestScore && bestScore > 0 && (
+                <div className="text-sm text-amber-300 mb-4 font-semibold">🏆 New Personal Best!</div>
+              )}
               <button
                 onClick={() => {
-                  // Rebuild should restart immediately without replaying the intro/loading screen
                   setIntroPlaying(false);
                   setPendingStart(false);
                   startGameNow();
                 }}
                 disabled={dictLoading}
-                className="rounded-md bg-emerald-400 px-4 py-2 font-bold text-black disabled:opacity-40"
+                className="rounded-lg bg-gradient-to-r from-emerald-400 to-cyan-400 px-5 py-2.5 font-bold text-black hover:scale-105 transition-transform disabled:opacity-40"
               >
-                Rebuild
+                Play Again
               </button>
+              <style jsx>{`
+                .win-celebration {
+                  animation: winPop 2s cubic-bezier(.2,.9,.2,1) forwards;
+                  text-align: center;
+                }
+                @keyframes winPop {
+                  0% { transform: scale(0) rotate(-15deg); opacity: 0; }
+                  20% { transform: scale(1.4) rotate(8deg); opacity: 1; }
+                  40% { transform: scale(1.15) rotate(-5deg); }
+                  60% { transform: scale(1.25) rotate(3deg); }
+                  80% { transform: scale(1) rotate(0deg); opacity: 1; }
+                  100% { transform: scale(1); opacity: 1; }
+                }
+              `}</style>
             </div>
-          </div>
+          ) : (
+            <div className="rounded-lg bg-gradient-to-b from-slate-900 to-slate-800 p-4 text-center border border-white/10">
+              <div className="text-3xl mb-2">
+                {gameOver?.includes('Chain Broken') ? (
+                  <span className="chainIcon chainBroken">⛓️‍💥</span>
+                ) : (
+                  <span className="chainIcon">⛓️</span>
+                )}
+              </div>
+              <div className="text-lg font-bold text-white">{gameOver}</div>
+              <div className="mt-2 text-sm text-slate-300">Score: <span className="font-semibold text-amber-300">{score}</span></div>
+              <style jsx>{`
+                .chainIcon { display:inline-block; }
+                .chainBroken { animation: chainExplode 900ms cubic-bezier(.2,.9,.2,1) both; }
+                @keyframes chainExplode {
+                  0% { transform: scale(1) rotate(0deg); opacity: 1; text-shadow: none; }
+                  30% { transform: scale(1.28) rotate(18deg); text-shadow: 0 6px 18px rgba(239,68,68,0.18); }
+                  60% { transform: scale(0.96) rotate(-8deg); text-shadow: 0 8px 22px rgba(239,68,68,0.22); }
+                  100% { transform: scale(1) rotate(0deg); opacity: 1; text-shadow: 0 8px 26px rgba(239,68,68,0.28); }
+                }
+              `}</style>
+              <div className="mt-4 flex justify-center">
+                <button
+                  onClick={() => {
+                    setIntroPlaying(false);
+                    setPendingStart(false);
+                    startGameNow();
+                  }}
+                  disabled={dictLoading}
+                  className="rounded-md bg-emerald-400 px-4 py-2 font-bold text-black disabled:opacity-40"
+                >
+                  Rebuild
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* If not started, show small start button (in case component inserted without start) */}
+      {/* If not started, show start or continue options */}
       {!gameStarted && (
-        <div className="absolute bottom-3 left-0 right-0 flex justify-center">
+        <div className="absolute bottom-3 left-0 right-0 flex justify-center gap-3">
+          {showContinueOption && (
+            <button
+              onClick={resumeGame}
+              disabled={dictLoading}
+              className="rounded-full bg-amber-500 px-4 py-2 font-bold text-black disabled:opacity-40 hover:bg-amber-400 transition-colors"
+            >
+              Continue
+            </button>
+          )}
           <button
             onClick={() => {
               setIntroPlaying(true);
@@ -998,8 +1241,10 @@ const GameSandbox: FC = () => {
               const id = window.setTimeout(() => setIntroPlaying(false), 4000);
             }}
             disabled={dictLoading}
-            className="rounded-full bg-cyan-500 px-4 py-2 font-bold text-black disabled:opacity-40"
-          >Start</button>
+            className="rounded-full bg-cyan-500 px-4 py-2 font-bold text-black disabled:opacity-40 hover:bg-cyan-400 transition-colors"
+          >
+            {showContinueOption ? 'New Game' : 'Start'}
+          </button>
         </div>
       )}
     </div>
