@@ -1,20 +1,23 @@
-WORD CHAIN (v1.1)
-First update to Word Chain - focused on polishing the experience, and making gameplay more immersive.
+WORD CHAIN (v1.2)
+Second update to Word Chain - This update brings smoother gameplay and more rewarding progression.
 
-MODIFICATIONS
 
--Discovered that the screen did not format properly on some screen sizes (leaving blank space on the side),
-and fixed the issue.
+UPDATES
+1. Streak System & Multipliers
+-Added a combo counter for consecutive correct words (2x, 3x points)
+-Displays streak number prominently
+-Added special sound/visual effect when reaching streak milestone: 5
 
--Discovered that sound continued playing even when the tab was inactive;
-this has been corrected so sound stops when the tab is inactive and resumes when it becomes active again.
+2. Updateed Chain complete (You Win) annimation
 
-ADDITIONS
+3. Progress Persistence
+-Save high score to localStorage
+-Display "Best Score" alongside current score
 
--Added sound effects (SFX) for a more immersive gameplay experience
-(Press, Delete, Pass, Accept, Reject, Win, and Lose sounds).
+4. Tile Improvements
+-Subtle glow on tiles that form valid words
+-Magnetic snap effect when selecting tiles
 
--Added vibrations to complement the sound effects.
 
 NOTE
 *There are no additional files for this version update, only the index.tsx file has been changed.
